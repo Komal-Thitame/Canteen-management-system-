@@ -4,14 +4,21 @@ import com.restaurant.controller.OrderController;
 import com.restaurant.model.Order;
 import com.restaurant.model.OrderItem;
 import com.restaurant.model.User;
+import com.restaurant.view.components.SidebarNav;
+import com.restaurant.view.components.StatusBadge;
+import com.restaurant.view.style.UIStyle;
 
 import javax.swing.*;
+import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
-import java.awt.event.ActionEvent;
 import java.text.SimpleDateFormat;
 import java.util.List;
 
+/**
+ * Modern Kitchen Display System (KDS) & Order Processing
+ * Features auto-refreshing live queue, status transitions, and itemized ticket view.
+ */
 public class StaffDashboard extends JFrame {
     private User currentUser;
     private OrderController orderController;
@@ -21,10 +28,12 @@ public class StaffDashboard extends JFrame {
     private JTable ordersTable;
     private DefaultTableModel ordersModel;
     private JTextArea detailsArea;
+    private JLabel tokenHeaderLabel;
     
     private JButton prepareBtn;
     private JButton readyBtn;
     private JButton completeBtn;
+    private Timer autoRefreshTimer;
 
     public StaffDashboard(User user) {
         this.currentUser = user;
@@ -32,208 +41,213 @@ public class StaffDashboard extends JFrame {
 
         prepareGUI();
         refreshOrdersList();
+        startAutoRefresh();
     }
 
     private void prepareGUI() {
-        setTitle("Staff Portal - Canteen Order Processing");
+        setTitle("SmartCanteen - Kitchen Display System (KDS)");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(950, 600);
+        setSize(1080, 680);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
 
-        // Header Panel
-        JPanel headerPanel = new JPanel(new BorderLayout());
-        headerPanel.setBackground(new Color(230, 126, 34)); // Orange/Staff Theme
-        headerPanel.setPreferredSize(new Dimension(950, 70));
-        headerPanel.setBorder(BorderFactory.createEmptyBorder(10, 20, 10, 20));
-
-        JLabel titleLabel = new JLabel("Canteen Kitchen & Order Processing");
-        titleLabel.setFont(new Font("Segoe UI", Font.BOLD, 18));
-        titleLabel.setForeground(Color.WHITE);
-        headerPanel.add(titleLabel, BorderLayout.WEST);
-
-        JPanel logoutPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 15, 5));
-        logoutPanel.setOpaque(false);
-        
-        JLabel staffInfo = new JLabel("Logged in: " + currentUser.getUsername() + " (Staff)");
-        staffInfo.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        staffInfo.setForeground(Color.WHITE);
-        logoutPanel.add(staffInfo);
-
-        JButton logoutBtn = new JButton("Logout");
-        logoutBtn.addActionListener(e -> {
+        // 1. Sidebar Navigation
+        SidebarNav sidebar = new SidebarNav("Kitchen Display", currentUser, card -> {}, () -> {
+            stopAutoRefresh();
             new LoginFrame().setVisible(true);
             this.dispose();
         });
-        logoutPanel.add(logoutBtn);
-        headerPanel.add(logoutPanel, BorderLayout.EAST);
+        sidebar.addNavItem("Live Kitchen KDS", "KDS", "👨‍🍳");
+        add(sidebar, BorderLayout.WEST);
 
-        add(headerPanel, BorderLayout.NORTH);
+        // 2. Main Content Split View
+        JPanel mainContent = new JPanel(new BorderLayout(12, 12));
+        mainContent.setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
 
-        // Main Split Pane (Left: Active Orders, Right: Order Detail & Actions)
+        // Top bar
+        JPanel topBar = new JPanel(new BorderLayout());
+        JLabel pageTitle = new JLabel("Live Kitchen Queue (Auto-Refreshing ⚡)");
+        pageTitle.setFont(UIStyle.FONT_TITLE);
+        topBar.add(pageTitle, BorderLayout.WEST);
+
+        JButton manualRefresh = UIStyle.createSecondaryButton("🔄 Refresh Now");
+        manualRefresh.addActionListener(e -> refreshOrdersList());
+        topBar.add(manualRefresh, BorderLayout.EAST);
+        mainContent.add(topBar, BorderLayout.NORTH);
+
+        // Split view
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-        splitPane.setDividerLocation(550);
-        splitPane.setResizeWeight(0.6);
+        splitPane.setDividerLocation(580);
+        splitPane.setResizeWeight(0.55);
 
-        // Left Panel: Orders list table
-        JPanel listPanel = new JPanel(new BorderLayout());
-        listPanel.setBorder(BorderFactory.createTitledBorder("Active / Live Orders Queue"));
-        
-        JPanel listControl = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        JButton refreshBtn = new JButton("Refresh Queue");
-        refreshBtn.addActionListener(e -> refreshOrdersList());
-        listControl.add(refreshBtn);
-        listPanel.add(listControl, BorderLayout.NORTH);
+        // Left: Queue table
+        JPanel listPanel = new JPanel(new BorderLayout(8, 8));
+        listPanel.setBorder(BorderFactory.createTitledBorder("Active Orders Queue"));
 
-        String[] columns = {"Order ID", "Token No", "Time Placed", "Total (Rs)", "Payment", "Status"};
-        ordersModel = new DefaultTableModel(columns, 0) {
+        String[] cols = {"Order ID", "Token #", "Order Time", "Payment", "Status"};
+        ordersModel = new DefaultTableModel(cols, 0) {
             @Override
-            public boolean isCellEditable(int row, int col) { return false; }
+            public boolean isCellEditable(int r, int c) { return false; }
         };
         ordersTable = new JTable(ordersModel);
-        ordersTable.setRowHeight(25);
-        ordersTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        ordersTable.getSelectionModel().addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) {
-                handleOrderSelection();
+        ordersTable.setRowHeight(28);
+        ordersTable.setFont(UIStyle.FONT_BODY);
+
+        // Custom status badge renderer
+        ordersTable.getColumnModel().getColumn(4).setCellRenderer(new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+                String status = value != null ? value.toString() : "";
+                return new StatusBadge(status);
             }
         });
-        
-        JScrollPane listScroll = new JScrollPane(ordersTable);
-        listPanel.add(listScroll, BorderLayout.CENTER);
+
+        ordersTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) displaySelectedOrderDetails();
+        });
+
+        listPanel.add(new JScrollPane(ordersTable), BorderLayout.CENTER);
         splitPane.setLeftComponent(listPanel);
 
-        // Right Panel: Details area and Transition Buttons
-        JPanel detailPanel = new JPanel(new BorderLayout());
-        detailPanel.setBorder(BorderFactory.createTitledBorder("Order Detail & Processing Controls"));
+        // Right: Order ticket & Actions
+        JPanel detailContainer = new JPanel(new BorderLayout(10, 10));
+        detailContainer.setBorder(BorderFactory.createTitledBorder("Order Preparation Ticket"));
+
+        // Header for token
+        JPanel tokenPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
+        tokenHeaderLabel = new JLabel("Select an order to view preparation ticket");
+        tokenHeaderLabel.setFont(UIStyle.FONT_SUBTITLE);
+        tokenPanel.add(tokenHeaderLabel);
+        detailContainer.add(tokenPanel, BorderLayout.NORTH);
 
         detailsArea = new JTextArea();
-        detailsArea.setEditable(false);
         detailsArea.setFont(new Font("Monospaced", Font.PLAIN, 13));
-        detailsArea.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-        JScrollPane detailScroll = new JScrollPane(detailsArea);
-        detailPanel.add(detailScroll, BorderLayout.CENTER);
+        detailsArea.setEditable(false);
+        detailsArea.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        detailContainer.add(new JScrollPane(detailsArea), BorderLayout.CENTER);
 
-        // Action Buttons panel
-        JPanel actionPanel = new JPanel(new GridLayout(3, 1, 10, 10));
-        actionPanel.setBorder(BorderFactory.createEmptyBorder(15, 20, 15, 20));
+        // Preparation Actions
+        JPanel actionsPanel = new JPanel(new GridLayout(3, 1, 6, 8));
+        actionsPanel.setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
 
-        prepareBtn = new JButton("Start Preparing 🍳");
-        prepareBtn.setBackground(new Color(52, 152, 219));
-        prepareBtn.setForeground(Color.WHITE);
-        prepareBtn.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        prepareBtn = UIStyle.createPrimaryButton("🍳 Start Cooking (Mark PREPARING)");
         prepareBtn.setEnabled(false);
         prepareBtn.addActionListener(e -> updateStatus("PREPARING"));
-        actionPanel.add(prepareBtn);
+        actionsPanel.add(prepareBtn);
 
-        readyBtn = new JButton("Mark as Ready to Pick Up 🔔");
-        readyBtn.setBackground(new Color(46, 204, 113));
-        readyBtn.setForeground(Color.WHITE);
-        readyBtn.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        readyBtn = UIStyle.createSuccessButton("🔔 Food Ready for Pickup (Mark READY)");
         readyBtn.setEnabled(false);
         readyBtn.addActionListener(e -> updateStatus("READY"));
-        actionPanel.add(readyBtn);
+        actionsPanel.add(readyBtn);
 
-        completeBtn = new JButton("Complete Order (Picked Up) ✅");
-        completeBtn.setBackground(new Color(127, 140, 141));
+        completeBtn = new JButton("✅ Handover / Finished (Mark COMPLETED)");
+        completeBtn.setFont(UIStyle.FONT_BOLD_BODY);
+        completeBtn.setBackground(new Color(15, 23, 42));
         completeBtn.setForeground(Color.WHITE);
-        completeBtn.setFont(new Font("Segoe UI", Font.BOLD, 14));
         completeBtn.setEnabled(false);
+        completeBtn.setFocusPainted(false);
         completeBtn.addActionListener(e -> updateStatus("COMPLETED"));
-        actionPanel.add(completeBtn);
+        actionsPanel.add(completeBtn);
 
-        detailPanel.add(actionPanel, BorderLayout.SOUTH);
-        splitPane.setRightComponent(detailPanel);
+        detailContainer.add(actionsPanel, BorderLayout.SOUTH);
+        splitPane.setRightComponent(detailContainer);
 
-        add(splitPane, BorderLayout.CENTER);
+        mainContent.add(splitPane, BorderLayout.CENTER);
+        add(mainContent, BorderLayout.CENTER);
+    }
+
+    private void startAutoRefresh() {
+        // Auto-refresh every 8 seconds
+        autoRefreshTimer = new Timer(8000, e -> refreshOrdersList());
+        autoRefreshTimer.start();
+    }
+
+    private void stopAutoRefresh() {
+        if (autoRefreshTimer != null && autoRefreshTimer.isRunning()) {
+            autoRefreshTimer.stop();
+        }
     }
 
     private void refreshOrdersList() {
-        ordersModel.setRowCount(0);
-        detailsArea.setText("");
-        disableAllActionButtons();
-        
-        liveOrders = orderController.getLiveOrders();
-        SimpleDateFormat sdf = new SimpleDateFormat("hh:mm:ss a");
+        int selectedRow = ordersTable.getSelectedRow();
+        int selectedOrderId = -1;
+        if (selectedRow != -1 && liveOrders != null && selectedRow < liveOrders.size()) {
+            selectedOrderId = liveOrders.get(selectedRow).getOrderId();
+        }
 
-        for (Order order : liveOrders) {
+        ordersModel.setRowCount(0);
+        liveOrders = orderController.getActiveQueueOrders();
+        SimpleDateFormat sdf = new SimpleDateFormat("hh:mm a");
+
+        int rowToSelect = -1;
+        for (int i = 0; i < liveOrders.size(); i++) {
+            Order o = liveOrders.get(i);
             ordersModel.addRow(new Object[]{
-                order.getOrderId(),
-                order.getTokenNumber(),
-                sdf.format(order.getOrderDate()),
-                String.format("%.2f", order.getTotalAmount()),
-                order.getPaymentMethod(),
-                order.getStatus()
+                o.getOrderId(),
+                "Token #" + o.getTokenNumber(),
+                sdf.format(o.getOrderDate()),
+                o.getPaymentMethod(),
+                o.getStatus()
             });
+            if (o.getOrderId() == selectedOrderId) rowToSelect = i;
+        }
+
+        if (rowToSelect != -1) {
+            ordersTable.setRowSelectionInterval(rowToSelect, rowToSelect);
+        } else if (!liveOrders.isEmpty() && selectedRow == -1) {
+            ordersTable.setRowSelectionInterval(0, 0);
+        } else if (liveOrders.isEmpty()) {
+            detailsArea.setText("\n  No active pending orders in queue right now. Great job!");
+            tokenHeaderLabel.setText("Queue Empty");
+            prepareBtn.setEnabled(false);
+            readyBtn.setEnabled(false);
+            completeBtn.setEnabled(false);
         }
     }
 
-    private void handleOrderSelection() {
+    private void displaySelectedOrderDetails() {
         int row = ordersTable.getSelectedRow();
-        if (row == -1) {
-            detailsArea.setText("");
-            disableAllActionButtons();
-            return;
-        }
+        if (row == -1 || liveOrders == null || row >= liveOrders.size()) return;
 
-        int orderId = (int) ordersTable.getValueAt(row, 0);
-        Order order = liveOrders.stream().filter(o -> o.getOrderId() == orderId).findFirst().orElse(null);
-        if (order == null) return;
+        Order order = liveOrders.get(row);
+        tokenHeaderLabel.setText(String.format("ORDER #%d  |  TOKEN #%d", order.getOrderId(), order.getTokenNumber()));
 
-        List<OrderItem> items = orderController.getOrderItems(orderId);
-        
-        // Build receipt-like representation
         StringBuilder sb = new StringBuilder();
-        sb.append("=========================================\n");
-        sb.append("         ORDER PROCESSING DETAILS        \n");
-        sb.append("=========================================\n");
-        sb.append("Order ID: ").append(order.getOrderId()).append("\n");
-        sb.append("Token No: ").append(order.getTokenNumber()).append("\n");
-        sb.append("Payment:  ").append(order.getPaymentMethod()).append("\n");
-        sb.append("Status:   ").append(order.getStatus()).append("\n");
-        sb.append("-----------------------------------------\n");
-        sb.append(String.format("%-25s %-10s\n", "Item Name", "Quantity"));
-        sb.append("-----------------------------------------\n");
-        for (OrderItem item : items) {
-            sb.append(String.format("%-25s %-10d\n", item.getFoodName(), item.getQuantity()));
+        sb.append("Order ID:       ").append(order.getOrderId()).append("\n");
+        sb.append("Token Number:   Token #").append(order.getTokenNumber()).append("\n");
+        sb.append("Customer:       ").append(order.getCustomerUsername() != null ? order.getCustomerUsername() : "Student").append("\n");
+        sb.append("Current Status: ").append(order.getStatus()).append("\n");
+        sb.append("Payment Mode:   ").append(order.getPaymentMethod()).append("\n");
+        sb.append("Total Amount:   ₹").append(String.format("%.2f", order.getTotalAmount())).append("\n");
+        sb.append("================================================\n");
+        sb.append("ITEMS TO PREPARE:\n");
+        sb.append("================================================\n");
+
+        if (order.getItems() != null && !order.getItems().isEmpty()) {
+            for (OrderItem item : order.getItems()) {
+                sb.append(String.format(" [x%d]  %-22s (₹%.2f each)\n", item.getQuantity(), item.getFoodName(), item.getPrice()));
+            }
+        } else {
+            sb.append(" (No item breakdown available)\n");
         }
-        sb.append("=========================================\n");
-        
+        sb.append("================================================\n");
+
         detailsArea.setText(sb.toString());
 
-        // Update action button states based on current order status
-        updateActionButtons(order.getStatus());
+        // Enable relevant progression button
+        String status = order.getStatus().toUpperCase();
+        prepareBtn.setEnabled("PENDING".equals(status));
+        readyBtn.setEnabled("PREPARING".equals(status));
+        completeBtn.setEnabled("READY".equals(status));
     }
 
-    private void updateActionButtons(String status) {
-        disableAllActionButtons();
-        switch (status.toUpperCase()) {
-            case "PENDING":
-                prepareBtn.setEnabled(true);
-                break;
-            case "PREPARING":
-                readyBtn.setEnabled(true);
-                break;
-            case "READY":
-                completeBtn.setEnabled(true);
-                break;
-        }
-    }
-
-    private void disableAllActionButtons() {
-        prepareBtn.setEnabled(false);
-        readyBtn.setEnabled(false);
-        completeBtn.setEnabled(false);
-    }
-
-    private void updateStatus(String status) {
+    private void updateStatus(String newStatus) {
         int row = ordersTable.getSelectedRow();
-        if (row == -1) return;
+        if (row == -1 || liveOrders == null || row >= liveOrders.size()) return;
 
-        int orderId = (int) ordersTable.getValueAt(row, 0);
-        boolean success = orderController.updateOrderStatus(orderId, status);
+        Order order = liveOrders.get(row);
+        boolean success = orderController.updateOrderStatus(order.getOrderId(), newStatus);
         if (success) {
-            JOptionPane.showMessageDialog(this, "Order status updated to: " + status, "Success", JOptionPane.INFORMATION_MESSAGE);
             refreshOrdersList();
         } else {
             JOptionPane.showMessageDialog(this, "Failed to update order status.", "Error", JOptionPane.ERROR_MESSAGE);

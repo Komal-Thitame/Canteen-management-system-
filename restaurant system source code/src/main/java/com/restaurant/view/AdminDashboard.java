@@ -2,45 +2,59 @@ package com.restaurant.view;
 
 import com.restaurant.controller.MenuController;
 import com.restaurant.controller.OrderController;
-import com.restaurant.model.FoodItem;
 import com.restaurant.model.Feedback;
+import com.restaurant.model.FoodItem;
 import com.restaurant.model.Order;
 import com.restaurant.model.User;
+import com.restaurant.util.CSVExporter;
 import com.restaurant.view.components.CustomBarChart;
+import com.restaurant.view.components.SidebarNav;
+import com.restaurant.view.components.StatMetricCard;
+import com.restaurant.view.style.UIStyle;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
-import java.awt.event.ActionEvent;
+import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Modern Executive Administration Portal
+ * Features left sidebar drawer, CardLayout, KPI Metric cards, custom analytics charts,
+ * menu CRUD, stock management, CSV exports, and feedback monitoring.
+ */
 public class AdminDashboard extends JFrame {
     private User currentUser;
     private MenuController menuController;
     private OrderController orderController;
 
+    private CardLayout cardLayout;
+    private JPanel mainContentPanel;
+
     // Menu Tab components
     private JTable menuTable;
     private DefaultTableModel menuModel;
     private List<FoodItem> foodList;
+    private JTextField menuSearchField;
 
     // Inventory Tab components
     private JTable inventoryTable;
     private DefaultTableModel inventoryModel;
     private List<FoodItem> lowStockList;
 
-    // Reports Tab components
-    private JLabel revLabel;
-    private JLabel countLabel;
-    private JLabel stockAlertLabel;
+    // KPI Cards
+    private StatMetricCard revCard;
+    private StatMetricCard ordersCard;
+    private StatMetricCard alertsCard;
+    private StatMetricCard itemsCard;
+    private CustomBarChart chartComponent;
     private JTable reportTable;
     private DefaultTableModel reportModel;
-    private CustomBarChart chartComponent;
 
-    // Feedback Tab components
+    // Feedback
     private JTable feedbackTable;
     private DefaultTableModel feedbackModel;
 
@@ -50,324 +64,310 @@ public class AdminDashboard extends JFrame {
         this.orderController = new OrderController();
 
         prepareGUI();
-        refreshMenuTab();
-        refreshInventoryTab();
-        refreshReportsTab();
-        refreshFeedbackTab();
+        refreshAllData();
     }
 
     private void prepareGUI() {
-        setTitle("Administration Portal - Canteen Management System");
+        setTitle("SmartCanteen - Executive Administration Portal");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(950, 650);
+        setSize(1080, 720);
         setLocationRelativeTo(null);
+        setLayout(new BorderLayout());
 
-        // Header Panel
-        JPanel headerPanel = new JPanel(new BorderLayout());
-        headerPanel.setBackground(new Color(192, 57, 43)); // Admin Crimson
-        headerPanel.setPreferredSize(new Dimension(950, 70));
-        headerPanel.setBorder(BorderFactory.createEmptyBorder(10, 20, 10, 20));
-
-        JLabel welcomeLabel = new JLabel("Canteen Administration Dashboard");
-        welcomeLabel.setFont(new Font("Segoe UI", Font.BOLD, 18));
-        welcomeLabel.setForeground(Color.WHITE);
-        headerPanel.add(welcomeLabel, BorderLayout.WEST);
-
-        JPanel logoutPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 15, 5));
-        logoutPanel.setOpaque(false);
-        
-        JLabel adminLabel = new JLabel("Welcome, Admin");
-        adminLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        adminLabel.setForeground(Color.WHITE);
-        logoutPanel.add(adminLabel);
-
-        JButton logoutBtn = new JButton("Logout");
-        logoutBtn.addActionListener(e -> {
+        // 1. Modern Left Sidebar Navigation
+        SidebarNav sidebar = new SidebarNav("Admin Console", currentUser, this::switchView, () -> {
             new LoginFrame().setVisible(true);
             this.dispose();
         });
-        logoutPanel.add(logoutBtn);
 
-        JButton themeBtn = new JButton("🌓");
-        themeBtn.setToolTipText("Toggle Dark/Light Mode");
-        themeBtn.addActionListener(e -> com.restaurant.util.ThemeManager.toggleTheme());
-        logoutPanel.add(themeBtn);
+        sidebar.addNavItem("Executive KPI", "ANALYTICS", "📊");
+        sidebar.addNavItem("Menu Management", "MENU", "🍲");
+        sidebar.addNavItem("Inventory Alerts", "INVENTORY", "⚠️");
+        sidebar.addNavItem("Order Audit Log", "AUDIT", "🧾");
+        sidebar.addNavItem("User Reviews", "FEEDBACK", "⭐");
 
-        headerPanel.add(logoutPanel, BorderLayout.EAST);
+        add(sidebar, BorderLayout.WEST);
 
-        add(headerPanel, BorderLayout.NORTH);
+        // 2. Main Center CardLayout Panel
+        cardLayout = new CardLayout();
+        mainContentPanel = new JPanel(cardLayout);
+        mainContentPanel.setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
 
-        // Tabbed Pane
-        JTabbedPane tabbedPane = new JTabbedPane();
-        tabbedPane.setFont(new Font("Segoe UI", Font.PLAIN, 14));
-        
-        tabbedPane.addTab("Manage Menu", createMenuTab());
-        tabbedPane.addTab("Inventory Alerts", createInventoryTab());
-        tabbedPane.addTab("Daily Sales Report", createReportsTab());
-        tabbedPane.addTab("User Feedback", createFeedbackTabPanel());
+        mainContentPanel.add(createAnalyticsPanel(), "ANALYTICS");
+        mainContentPanel.add(createMenuPanel(), "MENU");
+        mainContentPanel.add(createInventoryPanel(), "INVENTORY");
+        mainContentPanel.add(createAuditPanel(), "AUDIT");
+        mainContentPanel.add(createFeedbackPanel(), "FEEDBACK");
 
-        add(tabbedPane, BorderLayout.CENTER);
+        add(mainContentPanel, BorderLayout.CENTER);
     }
 
-    // Tab 1: Menu Management Panel
-    private JPanel createMenuTab() {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-
-        // Center: JTable of food items
-        String[] columns = {"ID", "Item Name", "Category", "Price (Rs.)", "Stock Count", "Availability"};
-        menuModel = new DefaultTableModel(columns, 0) {
-            @Override
-            public boolean isCellEditable(int row, int col) { return false; }
-        };
-        menuTable = new JTable(menuModel);
-        menuTable.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        menuTable.setRowHeight(25);
-        menuTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        JScrollPane scrollPane = new JScrollPane(menuTable);
-        panel.add(scrollPane, BorderLayout.CENTER);
-
-        // South: Control buttons (Add, Edit, Delete)
-        JPanel controlPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 15, 10));
-        JButton addBtn = new JButton("Add Food Item");
-        addBtn.setBackground(new Color(39, 174, 96));
-        addBtn.setForeground(Color.WHITE);
-        addBtn.addActionListener(e -> showAddDialog());
-        controlPanel.add(addBtn);
-
-        JButton editBtn = new JButton("Edit Selected");
-        editBtn.setBackground(new Color(41, 128, 185));
-        editBtn.setForeground(Color.WHITE);
-        editBtn.addActionListener(e -> showEditDialog());
-        controlPanel.add(editBtn);
-
-        JButton deleteBtn = new JButton("Delete Selected");
-        deleteBtn.setBackground(new Color(192, 57, 43));
-        deleteBtn.setForeground(Color.WHITE);
-        deleteBtn.addActionListener(e -> handleDeleteFoodItem());
-        controlPanel.add(deleteBtn);
-
-        panel.add(controlPanel, BorderLayout.SOUTH);
-
-        return panel;
+    private void switchView(String cardKey) {
+        cardLayout.show(mainContentPanel, cardKey);
+        refreshAllData();
     }
 
-    // Tab 2: Inventory Panel
-    private JPanel createInventoryTab() {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-
-        // Top info bar
-        JPanel infoBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 15, 5));
-        JLabel alertIconLabel = new JLabel("⚠️ Items listed below are running low in stock (Count <= 10):");
-        alertIconLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        alertIconLabel.setForeground(new Color(230, 126, 34));
-        infoBar.add(alertIconLabel);
-        panel.add(infoBar, BorderLayout.NORTH);
-
-        // Center table
-        String[] columns = {"ID", "Item Name", "Category", "Current Stock"};
-        inventoryModel = new DefaultTableModel(columns, 0) {
-            @Override
-            public boolean isCellEditable(int row, int col) { return false; }
-        };
-        inventoryTable = new JTable(inventoryModel);
-        inventoryTable.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        inventoryTable.setRowHeight(25);
-        JScrollPane scroll = new JScrollPane(inventoryTable);
-        panel.add(scroll, BorderLayout.CENTER);
-
-        // South: Restock option
-        JPanel restockPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 15, 5));
-        restockPanel.add(new JLabel("Add Quantity:"));
-        JSpinner qtySpinner = new JSpinner(new SpinnerNumberModel(50, 10, 500, 10));
-        qtySpinner.setPreferredSize(new Dimension(80, 25));
-        restockPanel.add(qtySpinner);
-
-        JButton restockBtn = new JButton("Add Stock");
-        restockBtn.setBackground(new Color(39, 174, 96));
-        restockBtn.setForeground(Color.WHITE);
-        restockBtn.addActionListener(e -> handleAddStock((int) qtySpinner.getValue()));
-        restockPanel.add(restockBtn);
-        panel.add(restockPanel, BorderLayout.SOUTH);
-
-        return panel;
+    private void refreshAllData() {
+        refreshKPIAndAnalytics();
+        refreshMenuTab();
+        refreshInventoryTab();
+        refreshFeedbackTab();
     }
 
-    // Tab 3: Sales Report Panel
-    private JPanel createReportsTab() {
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.fill = GridBagConstraints.BOTH;
-        gbc.insets = new Insets(10, 10, 10, 10);
+    // -------------------------------------------------------------
+    // CARD 1: KPI Analytics & Executive Dashboard
+    // -------------------------------------------------------------
+    private JPanel createAnalyticsPanel() {
+        JPanel panel = new JPanel(new BorderLayout(16, 16));
 
-        // 1. Metric Cards
-        JPanel cardPanel = new JPanel(new GridLayout(1, 3, 20, 0));
-        cardPanel.setPreferredSize(new Dimension(900, 80));
+        // Top: 4 Stat KPI Cards
+        JPanel kpiGrid = new JPanel(new GridLayout(1, 4, 14, 0));
+        kpiGrid.setPreferredSize(new Dimension(0, 95));
 
-        JPanel revCard = createMetricCard("TOTAL REVENUE", "Rs. 0.00", new Color(46, 204, 113));
-        revLabel = (JLabel) revCard.getClientProperty("valueLabel");
-        cardPanel.add(revCard);
+        revCard = new StatMetricCard("Total Revenue", "₹0.00", "+5% from completed orders", UIStyle.SUCCESS, "💰");
+        ordersCard = new StatMetricCard("Total Orders", "0", "All-time placed orders", UIStyle.PRIMARY, "📦");
+        alertsCard = new StatMetricCard("Low Stock Alerts", "0", "Items with stock <= 10", UIStyle.DANGER, "⚠️");
+        itemsCard = new StatMetricCard("Menu Catalog", "0", "Total active food items", UIStyle.INFO, "🍔");
 
-        JPanel countCard = createMetricCard("TOTAL ORDERS PLACED", "0", new Color(52, 152, 219));
-        countLabel = (JLabel) countCard.getClientProperty("valueLabel");
-        cardPanel.add(countCard);
+        kpiGrid.add(revCard);
+        kpiGrid.add(ordersCard);
+        kpiGrid.add(alertsCard);
+        kpiGrid.add(itemsCard);
+        panel.add(kpiGrid, BorderLayout.NORTH);
 
-        JPanel stockCard = createMetricCard("LOW STOCK ALERTS", "0", new Color(230, 126, 34));
-        stockAlertLabel = (JLabel) stockCard.getClientProperty("valueLabel");
-        cardPanel.add(stockCard);
+        // Center: Chart + Recent Orders
+        JPanel centerSplit = new JPanel(new GridLayout(1, 2, 16, 0));
 
-        gbc.gridx = 0; gbc.gridy = 0; gbc.gridwidth = 2; gbc.weightx = 1.0; gbc.weighty = 0.15;
-        panel.add(cardPanel, gbc);
-
-        // 2. Custom Graph Chart Component
+        // Left: Bar chart
         chartComponent = new CustomBarChart(null);
-        chartComponent.setBorder(BorderFactory.createTitledBorder("Sales by Category Graph"));
-        gbc.gridy = 1; gbc.gridwidth = 1; gbc.weightx = 0.55; gbc.weighty = 0.85;
-        panel.add(chartComponent, gbc);
+        chartComponent.setBorder(BorderFactory.createTitledBorder("Sales Breakdown by Category"));
+        centerSplit.add(chartComponent);
 
-        // 3. Transactions Table List
-        JPanel transPanel = new JPanel(new BorderLayout());
+        // Right: Recent transactions
+        JPanel transPanel = new JPanel(new BorderLayout(8, 8));
         transPanel.setBorder(BorderFactory.createTitledBorder("Recent Transactions Log"));
-        
-        String[] transCols = {"Order ID", "Date", "Method", "Amount (Rs.)", "Status"};
+
+        String[] transCols = {"ID", "Date/Time", "Payment", "Amount (₹)", "Status"};
         reportModel = new DefaultTableModel(transCols, 0) {
             @Override
-            public boolean isCellEditable(int row, int col) { return false; }
+            public boolean isCellEditable(int r, int c) { return false; }
         };
         reportTable = new JTable(reportModel);
-        reportTable.setRowHeight(22);
-        JScrollPane scrollTrans = new JScrollPane(reportTable);
-        transPanel.add(scrollTrans, BorderLayout.CENTER);
+        reportTable.setRowHeight(26);
+        reportTable.setFont(UIStyle.FONT_BODY);
+        transPanel.add(new JScrollPane(reportTable), BorderLayout.CENTER);
 
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        JButton exportBtn = new JButton("Export to CSV 📄");
+        JButton exportBtn = UIStyle.createPrimaryButton("Export Sales to CSV 📄");
         exportBtn.addActionListener(e -> {
             List<Order> orders = orderController.getAllOrders();
             if (orders.isEmpty()) {
-                JOptionPane.showMessageDialog(this, "No transaction data to export.", "Empty Report", JOptionPane.WARNING_MESSAGE);
+                JOptionPane.showMessageDialog(this, "No order records found to export.", "Empty Report", JOptionPane.WARNING_MESSAGE);
                 return;
             }
-            String destDir = System.getProperty("user.home") + java.io.File.separator + "CampusCanteenExports";
-            String path = com.restaurant.util.CSVExporter.exportOrders(orders, destDir);
+            String destDir = System.getProperty("user.home") + File.separator + "CampusCanteenExports";
+            String path = CSVExporter.exportOrders(orders, destDir);
             if (path != null) {
                 JOptionPane.showMessageDialog(this, "Sales Report exported successfully to:\n" + path, "Export Success", JOptionPane.INFORMATION_MESSAGE);
                 try {
-                    java.io.File file = new java.io.File(path);
-                    if (file.exists() && java.awt.Desktop.isDesktopSupported()) {
-                        java.awt.Desktop.getDesktop().open(file);
-                    }
-                } catch (Exception ex) {
-                    ex.printStackTrace();
-                }
-            } else {
-                JOptionPane.showMessageDialog(this, "Failed to export report to CSV.", "Export Failed", JOptionPane.ERROR_MESSAGE);
+                    File file = new File(path);
+                    if (file.exists() && Desktop.isDesktopSupported()) Desktop.getDesktop().open(file);
+                } catch (Exception ignored) {}
             }
         });
-        buttonPanel.add(exportBtn);
-        transPanel.add(buttonPanel, BorderLayout.SOUTH);
+        JPanel btnBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        btnBar.add(exportBtn);
+        transPanel.add(btnBar, BorderLayout.SOUTH);
 
-        gbc.gridx = 1; gbc.weightx = 0.45;
-        panel.add(transPanel, gbc);
+        centerSplit.add(transPanel);
+        panel.add(centerSplit, BorderLayout.CENTER);
 
         return panel;
     }
 
-    private JPanel createMetricCard(String title, String value, Color color) {
-        JPanel card = new JPanel(new BorderLayout());
-        card.setBackground(color);
-        card.setBorder(BorderFactory.createEmptyBorder(10, 15, 10, 15));
+    // -------------------------------------------------------------
+    // CARD 2: Menu Management Panel
+    // -------------------------------------------------------------
+    private JPanel createMenuPanel() {
+        JPanel panel = new JPanel(new BorderLayout(12, 12));
 
-        JLabel titleLbl = new JLabel(title);
-        titleLbl.setFont(new Font("Segoe UI", Font.BOLD, 10));
-        titleLbl.setForeground(new Color(255, 255, 255, 200));
-        card.add(titleLbl, BorderLayout.NORTH);
+        // Top Filter Bar
+        JPanel topBar = new JPanel(new BorderLayout(12, 0));
+        JPanel searchBox = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        searchBox.add(new JLabel("🔍 Search Item:"));
+        menuSearchField = new JTextField(15);
+        menuSearchField.setFont(UIStyle.FONT_BODY);
+        menuSearchField.setPreferredSize(new Dimension(180, 32));
+        menuSearchField.addCaretListener(e -> filterMenuTable());
+        searchBox.add(menuSearchField);
+        topBar.add(searchBox, BorderLayout.WEST);
 
-        JLabel valLbl = new JLabel(value);
-        valLbl.setFont(new Font("Segoe UI", Font.BOLD, 22));
-        valLbl.setForeground(Color.WHITE);
-        card.add(valLbl, BorderLayout.CENTER);
+        JPanel actionBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JButton addBtn = UIStyle.createSuccessButton("+ Add New Item");
+        addBtn.addActionListener(e -> showAddDialog());
+        actionBtns.add(addBtn);
 
-        card.putClientProperty("valueLabel", valLbl);
-        return card;
+        JButton editBtn = UIStyle.createPrimaryButton("✏️ Edit Selected");
+        editBtn.addActionListener(e -> showEditDialog());
+        actionBtns.add(editBtn);
+
+        JButton delBtn = new JButton("🗑️ Delete");
+        delBtn.setFont(UIStyle.FONT_BOLD_BODY);
+        delBtn.setBackground(UIStyle.DANGER);
+        delBtn.setForeground(Color.WHITE);
+        delBtn.setFocusPainted(false);
+        delBtn.addActionListener(e -> handleDeleteFoodItem());
+        actionBtns.add(delBtn);
+
+        topBar.add(actionBtns, BorderLayout.EAST);
+        panel.add(topBar, BorderLayout.NORTH);
+
+        // Center Table
+        String[] cols = {"ID", "Item Name", "Category", "Price (₹)", "Stock Count", "Availability"};
+        menuModel = new DefaultTableModel(cols, 0) {
+            @Override
+            public boolean isCellEditable(int r, int c) { return false; }
+        };
+        menuTable = new JTable(menuModel);
+        menuTable.setRowHeight(28);
+        menuTable.setFont(UIStyle.FONT_BODY);
+        panel.add(new JScrollPane(menuTable), BorderLayout.CENTER);
+
+        return panel;
     }
 
-    // Tab 4: Feedback Tab Panel
-    private JPanel createFeedbackTabPanel() {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+    // -------------------------------------------------------------
+    // CARD 3: Inventory Alerts Panel
+    // -------------------------------------------------------------
+    private JPanel createInventoryPanel() {
+        JPanel panel = new JPanel(new BorderLayout(12, 12));
 
-        String[] columns = {"ID", "Order ID", "Username", "Rating", "Comments"};
-        feedbackModel = new DefaultTableModel(columns, 0) {
+        // Warning banner
+        JPanel banner = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 8));
+        banner.setBackground(new Color(254, 243, 199)); // Light Amber
+        banner.setBorder(BorderFactory.createLineBorder(new Color(245, 158, 11), 1));
+        JLabel warnLabel = new JLabel("⚠️  CRITICAL STOCK ALERT: Items with quantity ≤ 10 require immediate replenishment.");
+        warnLabel.setFont(UIStyle.FONT_BOLD_BODY);
+        warnLabel.setForeground(new Color(180, 83, 9));
+        banner.add(warnLabel);
+        panel.add(banner, BorderLayout.NORTH);
+
+        // Inventory table
+        String[] cols = {"Item ID", "Item Name", "Category", "Current Stock"};
+        inventoryModel = new DefaultTableModel(cols, 0) {
             @Override
-            public boolean isCellEditable(int row, int col) { return false; }
+            public boolean isCellEditable(int r, int c) { return false; }
+        };
+        inventoryTable = new JTable(inventoryModel);
+        inventoryTable.setRowHeight(28);
+        inventoryTable.setFont(UIStyle.FONT_BODY);
+        panel.add(new JScrollPane(inventoryTable), BorderLayout.CENTER);
+
+        // Restock bar
+        JPanel restockBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 6));
+        restockBar.add(new JLabel("Add Units:"));
+        JSpinner qtySpinner = new JSpinner(new SpinnerNumberModel(50, 10, 500, 10));
+        qtySpinner.setPreferredSize(new Dimension(80, 30));
+        restockBar.add(qtySpinner);
+
+        JButton restockBtn = UIStyle.createSuccessButton("Restock Selected Item 📦");
+        restockBtn.addActionListener(e -> handleAddStock((int) qtySpinner.getValue()));
+        restockBar.add(restockBtn);
+        panel.add(restockBar, BorderLayout.SOUTH);
+
+        return panel;
+    }
+
+    // -------------------------------------------------------------
+    // CARD 4: Audit & All Transactions Panel
+    // -------------------------------------------------------------
+    private JPanel createAuditPanel() {
+        JPanel panel = new JPanel(new BorderLayout(12, 12));
+        panel.setBorder(BorderFactory.createTitledBorder("Financial & Ordering Audit Trail"));
+
+        String[] cols = {"Tx ID", "Order / User ID", "Type", "Amount (₹)", "Description", "Date/Time"};
+        DefaultTableModel auditModel = new DefaultTableModel(cols, 0) {
+            @Override
+            public boolean isCellEditable(int r, int c) { return false; }
+        };
+        JTable auditTable = new JTable(auditModel);
+        auditTable.setRowHeight(26);
+        auditTable.setFont(UIStyle.FONT_BODY);
+        panel.add(new JScrollPane(auditTable), BorderLayout.CENTER);
+
+        JButton exportLedgerBtn = UIStyle.createPrimaryButton("Export Full Ledger to CSV 📄");
+        exportLedgerBtn.addActionListener(e -> {
+            List<com.restaurant.model.Transaction> list = orderController.getAllTransactions();
+            if (list.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "No transaction records found to export.", "Empty Ledger", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            String destDir = System.getProperty("user.home") + File.separator + "CampusCanteenExports";
+            String path = CSVExporter.exportTransactions(list, destDir);
+            if (path != null) {
+                JOptionPane.showMessageDialog(this, "Ledger exported to:\n" + path, "Export Success", JOptionPane.INFORMATION_MESSAGE);
+                try {
+                    File file = new File(path);
+                    if (file.exists() && Desktop.isDesktopSupported()) Desktop.getDesktop().open(file);
+                } catch (Exception ignored) {}
+            }
+        });
+        JPanel botBar = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        botBar.add(exportLedgerBtn);
+        panel.add(botBar, BorderLayout.SOUTH);
+
+        return panel;
+    }
+
+    // -------------------------------------------------------------
+    // CARD 5: User Feedback Panel
+    // -------------------------------------------------------------
+    private JPanel createFeedbackPanel() {
+        JPanel panel = new JPanel(new BorderLayout(12, 12));
+        panel.setBorder(BorderFactory.createTitledBorder("Customer Satisfaction & Feedback"));
+
+        String[] cols = {"Review ID", "Order ID", "Student Username", "Rating", "Comments"};
+        feedbackModel = new DefaultTableModel(cols, 0) {
+            @Override
+            public boolean isCellEditable(int r, int c) { return false; }
         };
         feedbackTable = new JTable(feedbackModel);
-        feedbackTable.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        feedbackTable.setRowHeight(25);
-        
-        // Custom center alignment for Rating
-        DefaultTableCellRenderer centerRenderer = new DefaultTableCellRenderer();
-        centerRenderer.setHorizontalAlignment(JLabel.CENTER);
-        feedbackTable.getColumnModel().getColumn(3).setCellRenderer(centerRenderer);
+        feedbackTable.setRowHeight(28);
+        feedbackTable.setFont(UIStyle.FONT_BODY);
 
-        JScrollPane scroll = new JScrollPane(feedbackTable);
-        panel.add(scroll, BorderLayout.CENTER);
+        DefaultTableCellRenderer center = new DefaultTableCellRenderer();
+        center.setHorizontalAlignment(SwingConstants.CENTER);
+        feedbackTable.getColumnModel().getColumn(3).setCellRenderer(center);
 
-        JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        JButton refreshBtn = new JButton("Refresh Reviews");
+        panel.add(new JScrollPane(feedbackTable), BorderLayout.CENTER);
+
+        JPanel btnBar = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        JButton refreshBtn = UIStyle.createSecondaryButton("🔄 Refresh Reviews");
         refreshBtn.addActionListener(e -> refreshFeedbackTab());
-        btnPanel.add(refreshBtn);
-        panel.add(btnPanel, BorderLayout.SOUTH);
+        btnBar.add(refreshBtn);
+        panel.add(btnBar, BorderLayout.SOUTH);
 
         return panel;
     }
 
-    // Refresh Logics
-    private void refreshMenuTab() {
-        menuModel.setRowCount(0);
-        foodList = menuController.getAllFoodItems();
-        for (FoodItem item : foodList) {
-            menuModel.addRow(new Object[]{
-                item.getfId(),
-                item.getfName(),
-                item.getfCategory(),
-                String.format("%.2f", item.getfPrize()),
-                item.getfQuantity(),
-                item.isfAvailability() ? "Available" : "Not Available"
-            });
-        }
-    }
-
-    private void refreshInventoryTab() {
-        inventoryModel.setRowCount(0);
-        lowStockList = menuController.getLowStockItems(10); // Threshold of 10
-        for (FoodItem item : lowStockList) {
-            inventoryModel.addRow(new Object[]{
-                item.getfId(),
-                item.getfName(),
-                item.getfCategory(),
-                item.getfQuantity()
-            });
-        }
-    }
-
-    private void refreshReportsTab() {
-        // Metrics
+    // -------------------------------------------------------------
+    // Data Refresh Handlers
+    // -------------------------------------------------------------
+    private void refreshKPIAndAnalytics() {
         double totalRev = orderController.getTotalRevenue();
         int totalOrd = orderController.getTotalOrdersCount();
         int stockAlertsCount = menuController.getLowStockItems(10).size();
+        int catalogCount = menuController.getAllFoodItems().size();
 
-        revLabel.setText(String.format("Rs. %.2f", totalRev));
-        countLabel.setText(String.valueOf(totalOrd));
-        stockAlertLabel.setText(String.valueOf(stockAlertsCount));
+        revCard.setValue(String.format("₹%.2f", totalRev));
+        ordersCard.setValue(String.valueOf(totalOrd));
+        alertsCard.setValue(String.valueOf(stockAlertsCount));
+        itemsCard.setValue(String.valueOf(catalogCount));
 
         // Graph
         Map<String, Double> categorySales = orderController.getSalesByCategory();
         chartComponent.setData(categorySales);
 
-        // Transaction History list
+        // Table
         reportModel.setRowCount(0);
         List<Order> allOrders = orderController.getAllOrders();
         SimpleDateFormat sdf = new SimpleDateFormat("dd-MMM hh:mm a");
@@ -382,14 +382,47 @@ public class AdminDashboard extends JFrame {
         }
     }
 
+    private void refreshMenuTab() {
+        foodList = menuController.getAllFoodItems();
+        filterMenuTable();
+    }
+
+    private void filterMenuTable() {
+        menuModel.setRowCount(0);
+        String search = menuSearchField != null ? menuSearchField.getText().toLowerCase().trim() : "";
+        for (FoodItem item : foodList) {
+            if (search.isEmpty() || item.getfName().toLowerCase().contains(search) || item.getfCategory().toLowerCase().contains(search)) {
+                menuModel.addRow(new Object[]{
+                    item.getfId(),
+                    item.getfName(),
+                    item.getfCategory(),
+                    String.format("%.2f", item.getfPrize()),
+                    item.getfQuantity(),
+                    item.isfAvailability() ? "Available" : "Unavailable"
+                });
+            }
+        }
+    }
+
+    private void refreshInventoryTab() {
+        inventoryModel.setRowCount(0);
+        lowStockList = menuController.getLowStockItems(10);
+        for (FoodItem item : lowStockList) {
+            inventoryModel.addRow(new Object[]{
+                item.getfId(),
+                item.getfName(),
+                item.getfCategory(),
+                item.getfQuantity()
+            });
+        }
+    }
+
     private void refreshFeedbackTab() {
         feedbackModel.setRowCount(0);
         List<Feedback> feedbackList = orderController.getAllFeedback();
         for (Feedback fb : feedbackList) {
-            // Render stars for rating
             StringBuilder stars = new StringBuilder();
             for (int i = 0; i < fb.getRating(); i++) stars.append("⭐");
-            
             feedbackModel.addRow(new Object[]{
                 fb.getFeedbackId(),
                 fb.getOrderId(),
@@ -400,12 +433,14 @@ public class AdminDashboard extends JFrame {
         }
     }
 
-    // CRUD Handlers
+    // -------------------------------------------------------------
+    // Menu CRUD Dialogs
+    // -------------------------------------------------------------
     private void showAddDialog() {
-        JDialog addDialog = new JDialog(this, "Add New Food Item", true);
-        addDialog.setSize(350, 320);
-        addDialog.setLocationRelativeTo(this);
-        addDialog.setLayout(new GridBagLayout());
+        JDialog dialog = new JDialog(this, "Add New Food Item", true);
+        dialog.setSize(380, 340);
+        dialog.setLocationRelativeTo(this);
+        dialog.setLayout(new GridBagLayout());
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(8, 8, 8, 8);
         gbc.fill = GridBagConstraints.HORIZONTAL;
@@ -414,27 +449,21 @@ public class AdminDashboard extends JFrame {
         JComboBox<String> catF = new JComboBox<>(new String[]{"Breakfast", "Lunch", "Snacks", "Beverages"});
         JTextField priceF = new JTextField(10);
         JTextField stockF = new JTextField(10);
-        JCheckBox availF = new JCheckBox("Available", true);
+        JCheckBox availF = new JCheckBox("Available for Ordering", true);
 
-        gbc.gridx = 0; gbc.gridy = 0; addDialog.add(new JLabel("Name:"), gbc);
-        gbc.gridx = 1; addDialog.add(nameF, gbc);
+        gbc.gridx = 0; gbc.gridy = 0; dialog.add(new JLabel("Item Name:"), gbc);
+        gbc.gridx = 1; dialog.add(nameF, gbc);
+        gbc.gridx = 0; gbc.gridy = 1; dialog.add(new JLabel("Category:"), gbc);
+        gbc.gridx = 1; dialog.add(catF, gbc);
+        gbc.gridx = 0; gbc.gridy = 2; dialog.add(new JLabel("Price (₹):"), gbc);
+        gbc.gridx = 1; dialog.add(priceF, gbc);
+        gbc.gridx = 0; gbc.gridy = 3; dialog.add(new JLabel("Initial Stock:"), gbc);
+        gbc.gridx = 1; dialog.add(stockF, gbc);
+        gbc.gridx = 0; gbc.gridy = 4; dialog.add(new JLabel("Status:"), gbc);
+        gbc.gridx = 1; dialog.add(availF, gbc);
 
-        gbc.gridx = 0; gbc.gridy = 1; addDialog.add(new JLabel("Category:"), gbc);
-        gbc.gridx = 1; addDialog.add(catF, gbc);
-
-        gbc.gridx = 0; gbc.gridy = 2; addDialog.add(new JLabel("Price (Rs):"), gbc);
-        gbc.gridx = 1; addDialog.add(priceF, gbc);
-
-        gbc.gridx = 0; gbc.gridy = 3; addDialog.add(new JLabel("Initial Stock:"), gbc);
-        gbc.gridx = 1; addDialog.add(stockF, gbc);
-
-        gbc.gridx = 0; gbc.gridy = 4; addDialog.add(new JLabel("Availability:"), gbc);
-        gbc.gridx = 1; addDialog.add(availF, gbc);
-
-        gbc.gridx = 0; gbc.gridy = 5; gbc.gridwidth = 2; gbc.insets = new Insets(15, 8, 8, 8);
-        JButton saveBtn = new JButton("Save Item");
-        saveBtn.setBackground(new Color(39, 174, 96));
-        saveBtn.setForeground(Color.WHITE);
+        gbc.gridx = 0; gbc.gridy = 5; gbc.gridwidth = 2;
+        JButton saveBtn = UIStyle.createSuccessButton("Save Item");
         saveBtn.addActionListener(e -> {
             try {
                 String name = nameF.getText().trim();
@@ -444,34 +473,31 @@ public class AdminDashboard extends JFrame {
                 boolean avail = availF.isSelected();
 
                 if (name.isEmpty() || price <= 0 || stock < 0) {
-                    JOptionPane.showMessageDialog(addDialog, "Please enter valid item details.", "Invalid Input", JOptionPane.WARNING_MESSAGE);
+                    JOptionPane.showMessageDialog(dialog, "Please enter valid item details.", "Invalid Input", JOptionPane.WARNING_MESSAGE);
                     return;
                 }
 
                 FoodItem item = new FoodItem(0, name, category, price, stock, avail);
                 boolean success = menuController.addFoodItem(item);
                 if (success) {
-                    JOptionPane.showMessageDialog(addDialog, "Food item added successfully!", "Success", JOptionPane.INFORMATION_MESSAGE);
-                    addDialog.dispose();
-                    refreshMenuTab();
-                    refreshInventoryTab();
+                    JOptionPane.showMessageDialog(dialog, "Food item added successfully!", "Success", JOptionPane.INFORMATION_MESSAGE);
+                    dialog.dispose();
+                    refreshAllData();
                 } else {
-                    JOptionPane.showMessageDialog(addDialog, "Failed to add food item. Duplicate name might exist.", "Error", JOptionPane.ERROR_MESSAGE);
+                    JOptionPane.showMessageDialog(dialog, "Failed to add food item. Name might already exist.", "Error", JOptionPane.ERROR_MESSAGE);
                 }
-
             } catch (NumberFormatException ex) {
-                JOptionPane.showMessageDialog(addDialog, "Price and Stock must be valid numbers.", "Error", JOptionPane.WARNING_MESSAGE);
+                JOptionPane.showMessageDialog(dialog, "Price and Stock must be valid numbers.", "Error", JOptionPane.WARNING_MESSAGE);
             }
         });
-        addDialog.add(saveBtn, gbc);
-
-        addDialog.setVisible(true);
+        dialog.add(saveBtn, gbc);
+        dialog.setVisible(true);
     }
 
     private void showEditDialog() {
         int selectedRow = menuTable.getSelectedRow();
         if (selectedRow == -1) {
-            JOptionPane.showMessageDialog(this, "Please select a food item to edit.", "Select Item", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Please select an item to edit.", "Selection Required", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
@@ -479,10 +505,10 @@ public class AdminDashboard extends JFrame {
         FoodItem item = foodList.stream().filter(f -> f.getfId() == fId).findFirst().orElse(null);
         if (item == null) return;
 
-        JDialog editDialog = new JDialog(this, "Edit Food Item", true);
-        editDialog.setSize(350, 320);
-        editDialog.setLocationRelativeTo(this);
-        editDialog.setLayout(new GridBagLayout());
+        JDialog dialog = new JDialog(this, "Edit Food Item", true);
+        dialog.setSize(380, 340);
+        dialog.setLocationRelativeTo(this);
+        dialog.setLayout(new GridBagLayout());
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(8, 8, 8, 8);
         gbc.fill = GridBagConstraints.HORIZONTAL;
@@ -492,27 +518,21 @@ public class AdminDashboard extends JFrame {
         catF.setSelectedItem(item.getfCategory());
         JTextField priceF = new JTextField(String.valueOf(item.getfPrize()), 10);
         JTextField stockF = new JTextField(String.valueOf(item.getfQuantity()), 10);
-        JCheckBox availF = new JCheckBox("Available", item.isfAvailability());
+        JCheckBox availF = new JCheckBox("Available for Ordering", item.isfAvailability());
 
-        gbc.gridx = 0; gbc.gridy = 0; editDialog.add(new JLabel("Name:"), gbc);
-        gbc.gridx = 1; editDialog.add(nameF, gbc);
+        gbc.gridx = 0; gbc.gridy = 0; dialog.add(new JLabel("Item Name:"), gbc);
+        gbc.gridx = 1; dialog.add(nameF, gbc);
+        gbc.gridx = 0; gbc.gridy = 1; dialog.add(new JLabel("Category:"), gbc);
+        gbc.gridx = 1; dialog.add(catF, gbc);
+        gbc.gridx = 0; gbc.gridy = 2; dialog.add(new JLabel("Price (₹):"), gbc);
+        gbc.gridx = 1; dialog.add(priceF, gbc);
+        gbc.gridx = 0; gbc.gridy = 3; dialog.add(new JLabel("Stock:"), gbc);
+        gbc.gridx = 1; dialog.add(stockF, gbc);
+        gbc.gridx = 0; gbc.gridy = 4; dialog.add(new JLabel("Status:"), gbc);
+        gbc.gridx = 1; dialog.add(availF, gbc);
 
-        gbc.gridx = 0; gbc.gridy = 1; editDialog.add(new JLabel("Category:"), gbc);
-        gbc.gridx = 1; editDialog.add(catF, gbc);
-
-        gbc.gridx = 0; gbc.gridy = 2; editDialog.add(new JLabel("Price (Rs):"), gbc);
-        gbc.gridx = 1; editDialog.add(priceF, gbc);
-
-        gbc.gridx = 0; gbc.gridy = 3; editDialog.add(new JLabel("Stock:"), gbc);
-        gbc.gridx = 1; editDialog.add(stockF, gbc);
-
-        gbc.gridx = 0; gbc.gridy = 4; editDialog.add(new JLabel("Availability:"), gbc);
-        gbc.gridx = 1; editDialog.add(availF, gbc);
-
-        gbc.gridx = 0; gbc.gridy = 5; gbc.gridwidth = 2; gbc.insets = new Insets(15, 8, 8, 8);
-        JButton updateBtn = new JButton("Update Item");
-        updateBtn.setBackground(new Color(41, 128, 185));
-        updateBtn.setForeground(Color.WHITE);
+        gbc.gridx = 0; gbc.gridy = 5; gbc.gridwidth = 2;
+        JButton updateBtn = UIStyle.createPrimaryButton("Update Item");
         updateBtn.addActionListener(e -> {
             try {
                 String name = nameF.getText().trim();
@@ -520,11 +540,6 @@ public class AdminDashboard extends JFrame {
                 double price = Double.parseDouble(priceF.getText().trim());
                 int stock = Integer.parseInt(stockF.getText().trim());
                 boolean avail = availF.isSelected();
-
-                if (name.isEmpty() || price <= 0 || stock < 0) {
-                    JOptionPane.showMessageDialog(editDialog, "Please enter valid item details.", "Invalid Input", JOptionPane.WARNING_MESSAGE);
-                    return;
-                }
 
                 item.setfName(name);
                 item.setfCategory(category);
@@ -534,44 +549,38 @@ public class AdminDashboard extends JFrame {
 
                 boolean success = menuController.updateFoodItem(item);
                 if (success) {
-                    JOptionPane.showMessageDialog(editDialog, "Food item updated successfully!", "Success", JOptionPane.INFORMATION_MESSAGE);
-                    editDialog.dispose();
-                    refreshMenuTab();
-                    refreshInventoryTab();
-                    refreshReportsTab();
+                    JOptionPane.showMessageDialog(dialog, "Item updated successfully!", "Success", JOptionPane.INFORMATION_MESSAGE);
+                    dialog.dispose();
+                    refreshAllData();
                 } else {
-                    JOptionPane.showMessageDialog(editDialog, "Failed to update food item.", "Error", JOptionPane.ERROR_MESSAGE);
+                    JOptionPane.showMessageDialog(dialog, "Failed to update item.", "Error", JOptionPane.ERROR_MESSAGE);
                 }
-
             } catch (NumberFormatException ex) {
-                JOptionPane.showMessageDialog(editDialog, "Price and Stock must be valid numbers.", "Error", JOptionPane.WARNING_MESSAGE);
+                JOptionPane.showMessageDialog(dialog, "Price and Stock must be valid numbers.", "Error", JOptionPane.WARNING_MESSAGE);
             }
         });
-        editDialog.add(updateBtn, gbc);
-
-        editDialog.setVisible(true);
+        dialog.add(updateBtn, gbc);
+        dialog.setVisible(true);
     }
 
     private void handleDeleteFoodItem() {
         int selectedRow = menuTable.getSelectedRow();
         if (selectedRow == -1) {
-            JOptionPane.showMessageDialog(this, "Please select a food item to delete.", "Select Item", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Please select an item to delete.", "Selection Required", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
         int fId = (int) menuTable.getValueAt(selectedRow, 0);
         String name = (String) menuTable.getValueAt(selectedRow, 1);
-        
+
         int confirm = JOptionPane.showConfirmDialog(this, "Are you sure you want to delete '" + name + "'?", "Confirm Delete", JOptionPane.YES_NO_OPTION);
         if (confirm == JOptionPane.YES_OPTION) {
             boolean success = menuController.deleteFoodItem(fId);
             if (success) {
-                JOptionPane.showMessageDialog(this, "Item deleted successfully.", "Success", JOptionPane.INFORMATION_MESSAGE);
-                refreshMenuTab();
-                refreshInventoryTab();
-                refreshReportsTab();
+                JOptionPane.showMessageDialog(this, "Item deleted.", "Success", JOptionPane.INFORMATION_MESSAGE);
+                refreshAllData();
             } else {
-                JOptionPane.showMessageDialog(this, "Failed to delete item.", "Error", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(this, "Could not delete item.", "Error", JOptionPane.ERROR_MESSAGE);
             }
         }
     }
@@ -579,7 +588,7 @@ public class AdminDashboard extends JFrame {
     private void handleAddStock(int qtyToAdd) {
         int selectedRow = inventoryTable.getSelectedRow();
         if (selectedRow == -1) {
-            JOptionPane.showMessageDialog(this, "Please select a low-stock item from the list.", "Select Item", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Please select a low-stock item from the table.", "Selection Required", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
@@ -588,18 +597,12 @@ public class AdminDashboard extends JFrame {
         if (item == null) return;
 
         item.setfQuantity(item.getfQuantity() + qtyToAdd);
-        if (item.getfQuantity() > 0) {
-            item.setfAvailability(true);
-        }
+        if (item.getfQuantity() > 0) item.setfAvailability(true);
 
         boolean success = menuController.updateFoodItem(item);
         if (success) {
-            JOptionPane.showMessageDialog(this, "Stock added successfully!", "Success", JOptionPane.INFORMATION_MESSAGE);
-            refreshMenuTab();
-            refreshInventoryTab();
-            refreshReportsTab();
-        } else {
-            JOptionPane.showMessageDialog(this, "Failed to update stock.", "Error", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this, "Stock added successfully!", "Stock Updated", JOptionPane.INFORMATION_MESSAGE);
+            refreshAllData();
         }
     }
 }

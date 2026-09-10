@@ -199,7 +199,7 @@ public class OrderController {
             pstmt.setInt(1, userId);
             try (ResultSet rs = pstmt.executeQuery()) {
                 while (rs.next()) {
-                    list.add(new Order(
+                    Order o = new Order(
                         rs.getInt("order_id"),
                         rs.getInt("user_id"),
                         rs.getTimestamp("order_date"),
@@ -207,23 +207,25 @@ public class OrderController {
                         rs.getString("payment_method"),
                         rs.getDouble("total_amount"),
                         rs.getInt("token_number")
-                    ));
+                    );
+                    o.setItems(getOrderItems(o.getOrderId()));
+                    list.add(o);
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            logger.log(Level.SEVERE, "Error fetching user orders", e);
         }
         return list;
     }
 
     public List<Order> getLiveOrders() {
         List<Order> list = new ArrayList<>();
-        String sql = "SELECT * FROM orders WHERE status != 'COMPLETED' ORDER BY order_date ASC";
+        String sql = "SELECT o.*, u.username FROM orders o JOIN users u ON o.user_id = u.user_id WHERE o.status != 'COMPLETED' ORDER BY o.order_date ASC";
         try (Connection con = DatabaseHelper.getConnection();
              Statement stmt = con.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
             while (rs.next()) {
-                list.add(new Order(
+                Order o = new Order(
                     rs.getInt("order_id"),
                     rs.getInt("user_id"),
                     rs.getTimestamp("order_date"),
@@ -231,12 +233,19 @@ public class OrderController {
                     rs.getString("payment_method"),
                     rs.getDouble("total_amount"),
                     rs.getInt("token_number")
-                ));
+                );
+                o.setCustomerUsername(rs.getString("username"));
+                o.setItems(getOrderItems(o.getOrderId()));
+                list.add(o);
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            logger.log(Level.SEVERE, "Error fetching live kitchen orders", e);
         }
         return list;
+    }
+
+    public List<Order> getActiveQueueOrders() {
+        return getLiveOrders();
     }
 
     public List<Order> getAllOrders() {

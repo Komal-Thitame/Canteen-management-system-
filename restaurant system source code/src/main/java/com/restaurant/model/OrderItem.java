@@ -18,6 +18,15 @@ public class OrderItem {
         this.price = price;
     }
 
+    public OrderItem(int orderItemId, int orderId, int fId, String foodName, int quantity, double price) {
+        this.orderItemId = orderItemId;
+        this.orderId = orderId;
+        this.fId = fId;
+        this.foodName = foodName;
+        this.quantity = quantity;
+        this.price = price;
+    }
+
     public int getOrderItemId() { return orderItemId; }
     public void setOrderItemId(int orderItemId) { this.orderItemId = orderItemId; }
 
